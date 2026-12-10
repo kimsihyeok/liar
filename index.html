@@ -1,0 +1,756 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>라이어 게임</title>
+<style>
+  :root{--bg:#14121f;--card:#1f1c30;--line:#34304d;--text:#f2f0fa;--sub:#a6a1c2;--accent:#8b6cff;--good:#3ecf8e;--bad:#ff6b6b;--warn:#ffc857}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;font-size:15px;line-height:1.5;padding:12px}
+  main{max-width:880px;margin:0 auto}
+  h1{font-size:28px;text-align:center;margin:8px 0}
+  h2{font-size:17px;margin-bottom:10px}
+  .hidden{display:none!important}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px}
+  button,input,select{font:inherit;border-radius:10px;border:1px solid var(--line);padding:10px 14px;color:var(--text);background:#2a2640}
+  button{cursor:pointer}
+  button.primary{background:var(--accent);border-color:var(--accent);font-weight:700}
+  button:disabled,input:disabled{opacity:.45;cursor:default}
+  input{width:100%;min-width:0}
+  .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .row.nowrap{flex-wrap:nowrap}
+  .row.nowrap button{white-space:nowrap}
+  .grow{flex:1}
+  .sub{color:var(--sub);font-size:13px}
+  .code{font-size:26px;font-weight:800;letter-spacing:4px;user-select:all}
+  .list{display:flex;flex-direction:column;gap:6px}
+  .item{display:flex;justify-content:space-between;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:8px 12px}
+  .item.now{border-color:var(--warn);background:#2f2a24}
+  .grid{display:grid;grid-template-columns:260px 1fr;gap:12px}
+  @media(max-width:640px){.grid{grid-template-columns:1fr}}
+  .word{font-size:24px;font-weight:800;margin:4px 0}
+  .liar{color:var(--bad)}
+  .good{color:var(--good)}
+  #chatLog{height:300px;overflow-y:auto;border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:8px;overflow-wrap:anywhere}
+  .msg{margin-bottom:5px}
+  .msg b{color:var(--accent);margin-right:6px}
+  .msg.turn{border-left:3px solid var(--warn);padding-left:8px}
+  #toast{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);background:#000d;border:1px solid var(--line);padding:10px 16px;border-radius:10px;max-width:92%;z-index:9}
+  .who{display:inline-flex;flex-direction:column;line-height:1.25;vertical-align:top}
+  .gold,.msg b.gold{color:#ffd700}
+  .title{color:#ffd700;font-size:11px;font-weight:600}
+  .msg .who{margin-right:6px}
+  .msg .who b{margin-right:0}
+  #itemModal{position:fixed;inset:0;background:#000b;display:flex;justify-content:center;align-items:flex-start;padding:60px 16px;z-index:8}
+  #itemModal .card{width:100%;max-width:360px}
+</style>
+</head>
+<body>
+<main>
+  <section id="loading" class="card">서버에 연결하는 중…</section>
+
+  <section id="home" class="hidden">
+    <h1>🕵️ 라이어 게임</h1>
+    <div class="card">
+      <div class="row" style="justify-content:space-between;margin-bottom:8px">
+        <label for="nick">닉네임</label>
+        <span>💰 내 포인트 <b id="points">0</b></span>
+      </div>
+      <input id="nick" maxlength="10" placeholder="닉네임 (최대 10자)">
+      <div id="myTitle" class="title hidden" style="margin-top:6px"></div>
+      <div class="row" style="margin-top:10px"><span id="loginInfo" class="sub grow"></span><button id="loginBtn"></button></div>
+      <button id="itemBtn" style="margin-top:10px">🎁 특별 아이템 얻기</button>
+    </div>
+    <div class="card">
+      <h2>방 만들기</h2>
+      <div class="row">
+        <label for="newRounds">대화 바퀴 수</label>
+        <select id="newRounds"><option>1</option><option selected>2</option><option>3</option><option>4</option><option>5</option></select>
+        <button id="createPublic" class="primary">방 만들기</button>
+        <button id="createPrivate">🔒 비밀방 만들기</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>코드로 들어가기</h2>
+      <form id="codeForm" class="row nowrap">
+        <input id="codeInput" maxlength="5" placeholder="방 코드 5자리" autocomplete="off">
+        <button>들어가기</button>
+      </form>
+    </div>
+    <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <h2 style="margin:0">공개 방</h2>
+        <button id="findBtn">🔍 게임 찾기</button>
+      </div>
+      <div id="roomList" class="list hidden" style="margin-top:10px"></div>
+    </div>
+  </section>
+
+  <section id="room" class="hidden">
+    <div class="card row" style="justify-content:space-between">
+      <div><div class="sub" id="roomKind">방 코드</div><div class="code" id="roomCode"></div></div>
+      <div class="row"><button id="copyBtn">코드 복사</button><button id="leaveBtn">나가기</button></div>
+    </div>
+    <div id="stage" class="card"></div>
+    <form id="guessForm" class="card row nowrap hidden">
+      <input id="guessInput" maxlength="20" placeholder="제시어가 무엇일까요?" autocomplete="off">
+      <button class="primary">정답 제출</button>
+    </form>
+    <div class="grid">
+      <div class="card"><h2>참가자</h2><div id="playerList" class="list"></div></div>
+      <div class="card">
+        <h2>채팅</h2>
+        <div id="chatLog"></div>
+        <form id="chatForm" class="row nowrap">
+          <input id="chatInput" maxlength="100" autocomplete="off">
+          <button id="chatSend">보내기</button>
+        </form>
+      </div>
+    </div>
+  </section>
+</main>
+<div id="itemModal" class="hidden" role="dialog" aria-label="특별 아이템 얻기">
+  <div class="card">
+    <h2>🎁 특별 아이템 얻기</h2>
+    <form id="itemForm" class="row nowrap">
+      <input id="itemInput" maxlength="20" inputmode="numeric" placeholder="숫자를 입력하세요" autocomplete="off">
+      <button class="primary">확인</button>
+    </form>
+    <button id="itemClose" style="margin-top:10px">닫기</button>
+  </div>
+</div>
+<div id="toast" class="hidden" role="status"></div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js";
+import { getAuth, signInAnonymously, GoogleAuthProvider, linkWithPopup, signInWithPopup, signInWithCredential, signOut } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js";
+import { getDatabase, ref, get, set, update, remove, push, onValue, onDisconnect, runTransaction, serverTimestamp }
+  from "https://www.gstatic.com/firebasejs/12.19.0/firebase-database.js";
+
+/* ============================================================
+   ★ 여기만 바꾸세요: Firebase 콘솔에서 복사한 설정값
+   ============================================================ */
+const firebaseConfig = {
+  apiKey: "AIzaSyCJG2ZNXgxPUDJDBpgZpqgzjdOU-qknBKk",
+  authDomain: "tlqkf-18a66.firebaseapp.com",
+  databaseURL: "https://tlqkf-18a66-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "tlqkf-18a66",
+  storageBucket: "tlqkf-18a66.firebasestorage.app",
+  messagingSenderId: "17207289558",
+  appId: "1:17207289558:web:79b4f7b34edefb2641cb77",
+  measurementId: "G-YLVBMTYC6S"
+};
+/* ============================================================ */
+
+const MIN_PLAYERS = 3, MAX_PLAYERS = 10;
+const POINT_PER_SCORE = 1;   // 게임 점수 1점 = 포인트 1
+
+// 특별 아이템: 숫자 → 칭호
+const SPECIAL_CODES = { "1882":"스퍼스" };
+
+// 주제와 단어는 자유롭게 추가/수정하세요
+const TOPICS = {
+  "음식": "김치찌개 비빔밥 떡볶이 삼겹살 치킨 피자 햄버거 초밥 라면 냉면 김밥 짜장면 파스타 만두 순대 붕어빵 갈비탕 샌드위치",
+  "동물": "강아지 고양이 호랑이 사자 코끼리 기린 펭귄 돌고래 상어 토끼 다람쥐 원숭이 판다 캥거루 악어 부엉이 낙타 고슴도치",
+  "장소": "학교 병원 도서관 영화관 놀이공원 수영장 공항 편의점 노래방 박물관 경찰서 소방서 미용실 은행 동물원 찜질방 지하철역 캠핑장",
+  "직업": "의사 간호사 경찰관 소방관 선생님 요리사 가수 배우 운동선수 파일럿 판사 농부 화가 프로게이머 아나운서 수의사 우주비행사 미용사",
+  "운동": "축구 야구 농구 배구 테니스 배드민턴 탁구 수영 볼링 골프 태권도 유도 양궁 스키 스케이트 마라톤 복싱 클라이밍",
+  "물건": "우산 안경 시계 냉장고 세탁기 선풍기 칫솔 베개 거울 가위 연필 지갑 열쇠 이어폰 리모컨 슬리퍼 카메라 텀블러",
+  "과일과 채소": "사과 바나나 딸기 수박 포도 복숭아 파인애플 망고 레몬 토마토 오이 당근 감자 고구마 양파 브로콜리 옥수수 호박",
+  "탈것": "자동차 버스 지하철 기차 비행기 헬리콥터 자전거 오토바이 택시 트럭 구급차 잠수함 크루즈 케이블카 열기구 킥보드 로켓 썰매",
+  "놀이": "숨바꼭질 술래잡기 윷놀이 공기놀이 제기차기 팽이치기 연날리기 줄넘기 딱지치기 가위바위보 끝말잇기 보물찾기 눈싸움 닭싸움 그네타기 젠가 오목 체스",
+  "날씨와 자연": "무지개 번개 태풍 안개 눈사람 장마 화산 폭포 사막 바다 계곡 동굴 빙하 노을 보름달 별똥별 지진 단풍"
+};
+
+const $ = id => document.getElementById(id);
+const S = { uid:null, code:null, meta:null, players:{}, game:null, chat:{}, guess:{}, secret:null,
+            hostSecret:null, votes:{}, myVote:null, points:0, title:"", publicRooms:{}, connected:false };
+let db, auth, roomUnsubs = [], hostUnsubs = [], busy = false, dirty = false, takeoverTimer = null,
+    claimedSid = null, publicSig = "", wasHost = false, loaded = {}, joining = false;
+
+/* ---------- 도우미 ---------- */
+const store = {
+  get(k){ try { return localStorage.getItem(k); } catch { return null; } },
+  set(k,v){ try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k,v); } catch {} }
+};
+function toast(text){
+  const t = $("toast"); t.textContent = text; t.classList.remove("hidden");
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.add("hidden"), 3000);
+}
+function el(tag, props = {}, ...kids){
+  const n = Object.assign(document.createElement(tag), props);
+  n.append(...kids.filter(k => k !== null && k !== undefined && k !== false));
+  return n;
+}
+// 이름 표시: 칭호가 있으면 금색 이름 + 아래에 작은 칭호
+function nameEl(name, title, extra = "", tag = "span"){
+  return el("span", {className:"who"},
+    el(tag, {className:title ? "gold" : "", textContent:name + extra}),
+    title ? el("span", {className:"title", textContent:title}) : null);
+}
+const rand = n => { const a = new Uint32Array(1); crypto.getRandomValues(a); return a[0] % n; };
+function shuffle(list){ const a = [...list]; for(let i=a.length-1;i>0;i--){ const j=rand(i+1); [a[i],a[j]]=[a[j],a[i]]; } return a; }
+const R = path => ref(db, path);
+const roomPath = (sub = "") => `rooms/${S.code}${sub ? "/" + sub : ""}`;
+const isHost = () => S.meta && S.meta.host === S.uid;
+const phase = () => S.game?.phase || "lobby";
+const inGame = () => ["turn","vote","guess"].includes(phase());
+const order = () => Object.values(S.game?.order || {});
+const nameOf = uid => S.players[uid]?.name || S.game?.names?.[uid] || "나간 사람";
+const speaker = () => order()[S.game.turn % order().length];
+const normalize = s => String(s).replace(/\s+/g,"").toLowerCase();
+const sortedPlayers = () => Object.entries(S.players).sort((a,b) => a[1].joinedAt - b[1].joinedAt);
+function fail(e){ console.error(e); toast("오류가 났어요: " + (e.code || e.message)); }
+const run = fn => async (...a) => { try { await fn(...a); } catch(e) { fail(e); } };
+
+// 실수 방지: 두 번 눌러야 실행 (구글 사이트에서는 확인창이 막힐 수 있음)
+const armed = {};
+function twice(key, fn){
+  if(armed[key] && Date.now() - armed[key] < 3000){ delete armed[key]; return fn(); }
+  armed[key] = Date.now(); toast("한 번 더 누르면 실행됩니다");
+}
+
+/* ---------- 시작 ---------- */
+async function boot(){
+  if(Object.values(firebaseConfig).some(v => v.includes("붙여넣기"))){
+    $("loading").textContent = "Firebase 설정값이 아직 없어요. 설치 안내서를 보고 코드의 firebaseConfig 부분을 채워 주세요.";
+    return;
+  }
+  const app = initializeApp(firebaseConfig);
+  db = getDatabase(app);
+  auth = getAuth(app);
+  await auth.authStateReady();                 // 저장된 로그인(구글 또는 익명)이 있으면 그대로 사용
+  if(!auth.currentUser) await signInAnonymously(auth);
+  S.uid = auth.currentUser.uid;
+  renderLogin();
+  $("nick").value = store.get("liar.nick") || "";
+  onValue(R(".info/connected"), s => { S.connected = !!s.val(); if(S.connected && S.code) goOnline(); });
+  onValue(R(`users/${S.uid}/points`), s => { S.points = s.val() || 0; $("points").textContent = S.points; }, fail);
+  onValue(R("publicRooms"), s => { S.publicRooms = s.val() || {}; renderRoomList(); }, fail);
+  onValue(R(`users/${S.uid}/title`), s => { S.title = s.val() || ""; renderTitle(); }, fail);
+  $("loading").classList.add("hidden");
+  $("home").classList.remove("hidden");
+
+  const saved = store.get("liar.room");   // 새로고침하면 원래 방으로 복귀
+  if(saved){
+    const mine = await get(R(`rooms/${saved}/players/${S.uid}`));
+    if(mine.exists()) enterRoom(saved); else store.set("liar.room", null);
+  }
+}
+
+/* ---------- 구글 로그인 ---------- */
+function renderLogin(){
+  const u = auth.currentUser, google = !!u && !u.isAnonymous;
+  $("loginInfo").textContent = google ? `구글 계정: ${u.email || u.displayName || "로그인됨"}` : "로그인하지 않으면 이 브라우저에만 기록돼요";
+  $("loginBtn").textContent = google ? "로그아웃" : "구글로 로그인";
+}
+async function toggleLogin(){
+  if(auth.currentUser && !auth.currentUser.isAnonymous){
+    await signOut(auth); location.reload(); return;
+  }
+  const provider = new GoogleAuthProvider();
+  try {
+    await linkWithPopup(auth.currentUser, provider);   // 지금까지의 포인트·칭호를 구글 계정에 연결
+    toast("로그인했어요! 기록이 계정에 저장돼요");
+    location.reload();
+  } catch(e){
+    if(e.code === "auth/credential-already-in-use"){   // 이미 쓰던 구글 계정이면 그 계정의 기록으로 전환
+      await signInWithCredential(auth, GoogleAuthProvider.credentialFromError(e));
+      toast("기존 계정으로 로그인했어요"); location.reload();
+    } else if(e.code === "auth/popup-closed-by-user" || e.code === "auth/cancelled-popup-request") return;
+    else throw e;
+  }
+}
+
+/* ---------- 홈 ---------- */
+function renderTitle(){
+  $("nick").classList.toggle("gold", !!S.title);
+  $("myTitle").textContent = S.title ? `보유 칭호: ${S.title}` : "";
+  $("myTitle").classList.toggle("hidden", !S.title);
+}
+function nickname(){
+  const n = $("nick").value.trim();
+  if(!n){ toast("닉네임을 먼저 입력해 주세요"); $("nick").focus(); return null; }
+  store.set("liar.nick", n);
+  return n;
+}
+
+async function createRoom(isPrivate){
+  const name = nickname(); if(!name || joining) return;
+  joining = true;
+  try {
+    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    let code = null;
+    for(let tries = 0; tries < 5 && !code; tries++){
+      const c = Array.from({length:5}, () => chars[rand(chars.length)]).join("");
+      if(!(await get(R(`rooms/${c}/meta`))).exists()) code = c;
+    }
+    if(!code) return toast("방을 만들지 못했어요. 다시 눌러 주세요");
+    await set(R(`rooms/${code}/meta`), { host:S.uid, isPrivate, rounds:Number($("newRounds").value), createdAt:serverTimestamp() });
+    await set(R(`rooms/${code}/players/${S.uid}`), { name, joinedAt:serverTimestamp(), online:true, score:0, title:S.title });
+    enterRoom(code);
+  } finally { joining = false; }
+}
+
+async function joinRoom(raw){
+  const name = nickname(); if(!name || joining) return;
+  const code = raw.trim().toUpperCase();
+  if(!/^[A-Z0-9]{5}$/.test(code)) return toast("방 코드 5자리를 확인해 주세요");
+  joining = true;
+  try {
+    const snap = await get(R(`rooms/${code}`));
+    const room = snap.val();
+    if(!room?.meta) return toast("그런 방이 없어요");
+    const players = room.players || {}, p = room.game?.phase || "lobby";
+    const wasIn = players[S.uid] || Object.values(room.game?.order || {}).includes(S.uid);
+    if(!wasIn){
+      if(p === "ended") return toast("이미 끝난 게임이에요");
+      if(["turn","vote","guess"].includes(p)) return toast("지금 게임 중이에요. 이번 판이 끝나면 들어올 수 있어요");
+      if(Object.keys(players).length >= MAX_PLAYERS) return toast("방이 가득 찼어요");
+    }
+    const old = players[S.uid];
+    await set(R(`rooms/${code}/players/${S.uid}`),
+      { name, joinedAt: old?.joinedAt || serverTimestamp(), online:true, score: old?.score || 0, title:S.title });
+    enterRoom(code);
+  } finally { joining = false; }
+}
+
+function renderRoomList(){
+  const box = $("roomList");
+  const rooms = Object.entries(S.publicRooms);
+  box.replaceChildren(...rooms.map(([code, r]) => {
+    const playing = ["turn","vote","guess"].includes(r.phase);
+    const full = r.count >= MAX_PLAYERS;
+    return el("div", {className:"item"},
+      el("div", {}, nameEl(r.hostName, r.hostTitle, "님의 방", "b"),
+        el("div", {className:"sub", textContent:`${r.count}/${MAX_PLAYERS}명 · ${playing ? "게임 중" : "대기 중"}`})),
+      el("button", {textContent:"참가", disabled:playing || full, onclick:run(() => joinRoom(code))}));
+  }));
+  if(!rooms.length) box.append(el("div", {className:"sub", textContent:"지금 열려 있는 공개 방이 없어요."}));
+}
+
+/* ---------- 방 입장 / 퇴장 ---------- */
+function enterRoom(code){
+  Object.assign(S, { code, meta:null, players:{}, game:null, chat:{}, guess:{}, secret:null, hostSecret:null, votes:{}, myVote:null });
+  loaded = {}; publicSig = ""; wasHost = false; claimedSid = null;
+  store.set("liar.room", code);
+  $("home").classList.add("hidden");
+  $("room").classList.remove("hidden");
+  $("roomCode").textContent = code;
+  $("chatLog").replaceChildren();
+  $("chatInput").value = $("guessInput").value = "";
+  const watch = (path, key, fallback) => roomUnsubs.push(onValue(R(path), snap => {
+    if(S.code !== code) return;
+    S[key] = snap.val() ?? fallback; loaded[key] = true; onRoomChange(key);
+  }, fail));
+  watch(`rooms/${code}/meta`, "meta", null);
+  watch(`rooms/${code}/players`, "players", {});
+  watch(`rooms/${code}/game`, "game", null);
+  watch(`rooms/${code}/chat`, "chat", {});
+  watch(`rooms/${code}/guess`, "guess", {});
+  watch(`secrets/${code}/${S.uid}`, "secret", null);
+  if(S.connected) goOnline();
+}
+
+async function goOnline(){
+  const code = S.code, me = R(`rooms/${code}/players/${S.uid}`);
+  try {
+    if(!(await get(me)).exists() || S.code !== code) return;
+    const online = R(`rooms/${code}/players/${S.uid}/online`);
+    await onDisconnect(online).set(false);
+    if(S.code === code) await set(online, true);
+    publicSig = ""; if(S.code === code) syncPublic();
+  } catch(e){ console.warn(e); }
+}
+
+function exitRoom(message){
+  const code = S.code;
+  roomUnsubs.forEach(u => u()); hostUnsubs.forEach(u => u());
+  roomUnsubs = []; hostUnsubs = [];
+  clearTimeout(takeoverTimer); takeoverTimer = null;
+  S.code = null; S.meta = null; S.game = null; S.players = {};
+  store.set("liar.room", null);
+  if(code){
+    onDisconnect(R(`rooms/${code}/players/${S.uid}/online`)).cancel().catch(()=>{});
+    onDisconnect(R(`publicRooms/${code}`)).cancel().catch(()=>{});
+  }
+  $("room").classList.add("hidden");
+  $("home").classList.remove("hidden");
+  if(message) toast(message);
+}
+
+async function leaveRoom(){
+  const code = S.code, uid = S.uid;
+  if(phase() === "ended") await claimPoints();
+  const others = sortedPlayers().filter(([id, p]) => id !== uid && p.online);
+  const host = isHost(), wasPrivate = S.meta?.isPrivate;
+  exitRoom();
+  if(host && !others.length){          // 마지막 사람이 방장이면 방 삭제
+    await update(ref(db), {
+      [`rooms/${code}`]:null, [`secrets/${code}`]:null, [`hostSecrets/${code}`]:null,
+      [`votes/${code}`]:null, [`publicRooms/${code}`]:null });
+    return;
+  }
+  if(host){
+    if(!wasPrivate) await remove(R(`publicRooms/${code}`));
+    await set(R(`rooms/${code}/meta/host`), others[0][0]);
+  }
+  await remove(R(`rooms/${code}/players/${uid}`));
+}
+
+/* ---------- 상태 변화 처리 ---------- */
+function onRoomChange(key){
+  if(loaded.meta && !S.meta) return exitRoom("방이 사라졌어요");
+  if(key === "chat") renderChat();
+  if(!loaded.meta || !loaded.players || !loaded.game) return;
+  if(key === "game" && S.myVote && S.myVote.no !== S.game?.no) S.myVote = null;
+  watchHostData();
+  watchHostAbsence();
+  render();
+  syncPublic();
+  if(phase() === "ended") claimPoints().catch(fail);
+  reconcile();
+}
+
+// 방장만 볼 수 있는 정보(정답, 투표)
+function watchHostData(){
+  const host = isHost();
+  if(host === wasHost) return;
+  wasHost = host;
+  hostUnsubs.forEach(u => u()); hostUnsubs = [];
+  S.hostSecret = null; S.votes = {}; loaded.hostSecret = loaded.votes = false;
+  if(!host) return;
+  const code = S.code;
+  const watch = (path, key, fallback) => hostUnsubs.push(onValue(R(path), snap => {
+    if(S.code !== code) return;
+    S[key] = snap.val() ?? fallback; loaded[key] = true; reconcile();
+  }, fail));
+  watch(`hostSecrets/${code}`, "hostSecret", null);
+  watch(`votes/${code}`, "votes", {});
+}
+
+// 방장이 10초 넘게 접속이 끊기면 가장 먼저 들어온 사람이 방장을 이어받음
+function watchHostAbsence(){
+  const hostGone = !S.players[S.meta.host]?.online;
+  const next = sortedPlayers().find(([, p]) => p.online)?.[0];
+  if(hostGone && next === S.uid && !isHost()){
+    if(takeoverTimer) return;
+    takeoverTimer = setTimeout(run(async () => {
+      takeoverTimer = null;
+      if(S.code && !S.players[S.meta.host]?.online){
+        await set(R(roomPath("meta/host")), S.uid); toast("방장을 이어받았어요");
+      }
+    }), 10000);
+  } else { clearTimeout(takeoverTimer); takeoverTimer = null; }
+}
+
+// 공개 방 목록 갱신 (방장 담당)
+function syncPublic(){
+  if(!S.code || !isHost() || S.meta.isPrivate || !S.players[S.uid]) return;
+  const r = R(`publicRooms/${S.code}`);
+  if(phase() === "ended"){
+    if(publicSig !== "ended"){ publicSig = "ended"; remove(r).catch(fail); }
+    return;
+  }
+  const info = { hostName:S.players[S.uid].name, hostTitle:S.players[S.uid].title || "", count:Object.values(S.players).filter(p => p.online).length || 1, phase:phase() };
+  const sig = JSON.stringify(info);
+  if(sig === publicSig) return;
+  publicSig = sig;
+  onDisconnect(r).remove().then(() => set(r, info)).catch(fail);
+}
+
+/* ---------- 게임 진행 (방장 브라우저가 심판) ---------- */
+async function startRound(){
+  const ids = sortedPlayers().filter(([, p]) => p.online).map(([id]) => id);
+  if(ids.length < MIN_PLAYERS) return toast(`${MIN_PLAYERS}명 이상 모여야 시작할 수 있어요`);
+  if(busy) return;
+  busy = true;
+  try {
+    const used = S.hostSecret?.used || {};
+    let pool = Object.entries(TOPICS).flatMap(([t, words]) => words.split(" ").map(w => [t, w])).filter(([, w]) => !used[w]);
+    const reset = !pool.length;
+    if(reset) pool = Object.entries(TOPICS).flatMap(([t, words]) => words.split(" ").map(w => [t, w]));
+    const topics = [...new Set(pool.map(([t]) => t))];
+    const topic = topics[rand(topics.length)];
+    const words = pool.filter(([t]) => t === topic);
+    const word = words[rand(words.length)][1];
+    const players = shuffle(ids);
+    const liar = ids[rand(ids.length)];
+    const no = (S.game?.no || 0) + 1;
+
+    const secrets = {};
+    players.forEach(id => secrets[id] = { no, liar: id === liar, word: id === liar ? "" : word });
+    await update(ref(db), {
+      [`secrets/${S.code}`]: secrets,
+      [`hostSecrets/${S.code}`]: { no, liar, word, used: { ...(reset ? {} : used), [word]:true } },
+      [`votes/${S.code}`]: null,
+      [roomPath("guess")]: null,
+      [roomPath("game")]: { no, phase:"turn", topic, turn:0, rounds:S.meta.rounds, order:players,
+                            names:Object.fromEntries(players.map(id => [id, S.players[id].name])) }
+    });
+  } finally { busy = false; }
+}
+
+async function reconcile(force){
+  if(!S.code || !isHost() || !S.game || !loaded.hostSecret || !loaded.votes || !loaded.chat || !loaded.guess) return;
+  if(busy){ dirty = true; return; }
+  const g = S.game, hs = S.hostSecret;
+  if(!inGame() || !hs || hs.no !== g.no) return;
+  const ids = order(), here = ids.filter(id => S.players[id]);
+  let job = null;
+
+  if(!S.players[hs.liar]){
+    job = () => set(R(roomPath("game")), { no:g.no, phase:"lobby", notice:"라이어가 나가서 이번 판은 취소됐어요." });
+  } else if(g.phase === "turn"){
+    const key = `${g.no}_${g.turn}`, who = speaker();
+    const spoke = Object.values(S.chat).some(m => m.turnKey === key && m.uid === who);
+    if(spoke || !S.players[who] || force === "skip") job = () => {
+      const next = g.turn + 1;
+      return update(R(roomPath("game")), next >= ids.length * g.rounds ? { turn:next, phase:"vote" } : { turn:next });
+    };
+  } else if(g.phase === "vote"){
+    const valid = here.filter(id => S.votes[id]?.no === g.no && S.votes[id].target !== id && ids.includes(S.votes[id].target));
+    if(valid.length === here.length || force === "closeVote") job = () => finishVote(valid);
+    else if(valid.length !== Object.keys(g.voted || {}).length)
+      job = () => set(R(roomPath("game/voted")), Object.fromEntries(valid.map(id => [id, true])));
+  } else if(g.phase === "guess"){
+    const guess = S.guess[hs.liar];
+    if(guess?.no === g.no) job = () => finishRound(guess.text, normalize(guess.text) === normalize(hs.word));
+    else if(force === "failGuess") job = () => finishRound("", false);
+  }
+
+  if(!job) return;
+  busy = true;
+  try { await job(); } catch(e){ fail(e); }
+  finally { busy = false; if(dirty){ dirty = false; reconcile(); } }
+}
+
+function finishVote(voters){
+  const hs = S.hostSecret, tally = {};
+  voters.forEach(id => { const t = S.votes[id].target; tally[t] = (tally[t] || 0) + 1; });
+  const max = Math.max(0, ...Object.values(tally));
+  const top = Object.keys(tally).filter(id => tally[id] === max);
+  const accused = top.length === 1 ? top[0] : "";       // 동점이면 지목 실패
+  if(accused === hs.liar) return update(R(roomPath("game")), { phase:"guess", tally, accused });
+  return publishResult({ liar:hs.liar, word:hs.word, accused, caught:false, guess:"", guessed:false }, tally);
+}
+
+function finishRound(guess, guessed){
+  const hs = S.hostSecret;
+  return publishResult({ liar:hs.liar, word:hs.word, accused:hs.liar, caught:true, guess, guessed }, S.game.tally || {});
+}
+
+// 점수: 지목 실패 → 라이어 +2 / 지목 성공 + 단어 맞힘 → 라이어 +1 / 지목 성공 + 못 맞힘 → 나머지 +1
+function publishResult(result, tally){
+  const changes = { [roomPath("game/phase")]:"result", [roomPath("game/result")]:result, [roomPath("game/tally")]:tally };
+  const add = (id, n) => { if(S.players[id]) changes[roomPath(`players/${id}/score`)] = (S.players[id].score || 0) + n; };
+  if(!result.caught) add(result.liar, 2);
+  else if(result.guessed) add(result.liar, 1);
+  else order().filter(id => id !== result.liar).forEach(id => add(id, 1));
+  return update(ref(db), changes);
+}
+
+async function endGame(){
+  await set(R(roomPath("game/phase")), "ended");
+}
+
+// 게임 종료 시 각자 자기 포인트를 한 번만 적립
+async function claimPoints(){
+  const sid = `${S.code}_${S.meta?.createdAt}`, me = S.players[S.uid];
+  if(!me || claimedSid === sid) return;
+  claimedSid = sid;
+  const gain = (me.score || 0) * POINT_PER_SCORE;
+  try {
+    await runTransaction(R(`users/${S.uid}`), u => {
+      u = u || {};
+      if(u.claimed?.[sid]) return u;
+      u.points = (u.points || 0) + gain;
+      u.claimed = { ...(u.claimed || {}), [sid]:true };
+      return u;
+    });
+  } catch(e){ claimedSid = null; throw e; }
+}
+
+/* ---------- 화면 ---------- */
+function render(){
+  if(!S.code || !S.meta) return;
+  if(!S.players[S.uid]) return;
+  const p = phase(), g = S.game, host = isHost(), ids = g ? order() : [];
+  const playing = ids.includes(S.uid);
+  $("roomKind").textContent = S.meta.isPrivate ? "🔒 비밀방 코드" : "방 코드";
+
+  // 참가자 목록
+  $("playerList").replaceChildren(...sortedPlayers().map(([id, pl]) => {
+    const tags = [];
+    if(id === S.meta.host) tags.push("👑");
+    if(!pl.online) tags.push("(연결 끊김)");
+    if(p === "vote" && g.voted?.[id]) tags.push("✅");
+    return el("div", {className:"item" + (p === "turn" && speaker() === id ? " now" : "")},
+      nameEl(pl.name, pl.title, `${id === S.uid ? " (나)" : ""} ${tags.join(" ")}`),
+      el("b", {textContent:`${pl.score || 0}점`}));
+  }));
+
+  // 진행 화면
+  const out = [];
+  const title = text => out.push(el("h2", {textContent:text}));
+  const note = (text, cls = "sub") => out.push(el("p", {className:cls, textContent:text}));
+  const button = (text, onclick, props = {}) => el("button", {textContent:text, onclick:run(onclick), ...props});
+  const actions = (...b) => out.push(el("div", {className:"row", style:"margin-top:10px"}, ...b));
+
+  if(inGame()){
+    out.push(el("div", {className:"sub", textContent:`${g.no}번째 판 · 주제`}), el("div", {className:"word", textContent:g.topic}));
+    if(!playing) note("이번 판은 구경 중이에요. 다음 판부터 참여해요.");
+    else if(S.secret?.no !== g.no) note("제시어를 받는 중…");
+    else if(S.secret.liar) out.push(el("div", {className:"word liar", textContent:"🤫 당신은 라이어! 단어를 들키지 말고 아는 척하세요"}));
+    else out.push(el("div", {}, "제시어: ", el("b", {className:"word good", textContent:S.secret.word})));
+  }
+
+  if(p === "lobby"){
+    title("친구들을 기다리는 중");
+    if(g?.notice) note(g.notice);
+    note(`대화 ${S.meta.rounds}바퀴 · 최소 ${MIN_PLAYERS}명, 최대 ${MAX_PLAYERS}명`);
+    if(host){
+      const select = el("select", {ariaLabel:"대화 바퀴 수", onchange:run(e => set(R(roomPath("meta/rounds")), Number(e.target.value)))},
+        ...[1,2,3,4,5].map(n => el("option", {value:n, textContent:`${n}바퀴`, selected:n === S.meta.rounds})));
+      const count = Object.values(S.players).filter(x => x.online).length;
+      actions(select, button("게임 시작하기", startRound, {className:"primary", disabled:count < MIN_PLAYERS}));
+    } else note("방장이 시작하기를 누르면 게임이 시작돼요.");
+  }
+
+  if(p === "turn"){
+    const n = ids.length;
+    note(`${Math.floor(g.turn / n) + 1} / ${g.rounds}바퀴`);
+    title(speaker() === S.uid ? "🎤 내 차례! 채팅창에 설명을 한 번 입력하세요" : `🎤 ${nameOf(speaker())}님의 차례`);
+    note("순서: " + ids.map(nameOf).join(" → "));
+    if(host) actions(button("차례 넘기기", () => reconcile("skip")));
+  }
+
+  if(p === "vote"){
+    title("🗳️ 라이어는 누구일까요?");
+    const done = S.myVote?.no === g.no || g.voted?.[S.uid];
+    if(playing){
+      actions(...ids.filter(id => id !== S.uid && S.players[id]).map(id =>
+        button("", async () => {
+          S.myVote = { no:g.no, target:id }; render();
+          try { await set(R(`votes/${S.code}/${S.uid}`), S.myVote); }
+          catch(e){ S.myVote = null; render(); throw e; }
+        }, {disabled:!!done, className:S.myVote?.target === id ? "primary" : ""}))
+        .map((b, i) => { const t = ids.filter(id => id !== S.uid && S.players[id])[i];
+          b.append(nameEl(nameOf(t), S.players[t].title)); return b; }));
+      if(done) note("투표 완료! 다른 사람을 기다리는 중…");
+    }
+    note(`투표 ${Object.keys(g.voted || {}).length} / ${ids.filter(id => S.players[id]).length}명 · 동점이면 지목 실패`);
+    if(host) actions(button("지금 투표 마감", () => twice("close", () => reconcile("closeVote"))));
+  }
+
+  if(p === "guess"){
+    title(`🎯 ${nameOf(g.accused)}님이 라이어였어요!`);
+    note(g.accused === S.uid ? "마지막 기회! 아래에 제시어를 입력하세요 (한 번만 가능)" : "라이어가 제시어를 추측하고 있어요. 채팅은 잠시 멈춰요.");
+    if(host) actions(button("시간 초과 처리", () => twice("fail", () => reconcile("failGuess"))));
+  }
+  const canGuess = p === "guess" && g.accused === S.uid && S.guess[S.uid]?.no !== g.no;
+  $("guessForm").classList.toggle("hidden", !canGuess);
+
+  if(p === "result" || p === "ended"){
+    const r = g.result;
+    if(p === "ended"){
+      title("🏁 게임 종료 · 최종 순위");
+      const ranking = Object.values(S.players).sort((a,b) => (b.score||0) - (a.score||0));
+      out.push(el("div", {className:"list"}, ...ranking.map(x => el("div", {className:"item"},
+        el("div", {className:"row nowrap"}, `${1 + ranking.filter(y => (y.score||0) > (x.score||0)).length}위`, nameEl(x.name, x.title)),
+        el("b", {textContent:`${x.score||0}점 → +${(x.score||0) * POINT_PER_SCORE}P`})))));
+      note("포인트가 적립됐어요. 홈에서 확인하세요.");
+      actions(button("홈으로", leaveRoom, {className:"primary"}));
+    } else {
+      title(!r.caught ? "😎 라이어 승리! 지목 실패 (라이어 +2점)"
+        : r.guessed ? "😏 들켰지만 단어를 맞혔어요! (라이어 +1점)"
+        : "🎉 시민 승리! (라이어가 아닌 사람 +1점)");
+      out.push(el("p", {textContent:`라이어: ${nameOf(r.liar)}`}),
+               el("p", {textContent:`제시어: ${r.word} (${g.topic || ""})`}));
+      note(`지목된 사람: ${r.accused ? nameOf(r.accused) : "없음 (동점 또는 투표 없음)"}`);
+      if(r.caught) note(`라이어의 답: ${r.guess || "(답하지 않음)"}`);
+      note("득표: " + (Object.entries(g.tally || {}).map(([id, n]) => `${nameOf(id)} ${n}표`).join(", ") || "없음"));
+      if(host) actions(button("한 판 더", startRound, {className:"primary"}), button("게임 끝내기", () => twice("end", endGame)));
+      else note("방장이 다음을 선택하고 있어요.");
+    }
+  }
+
+  if(host && inGame()) actions(button("이번 판 취소", () => twice("cancel", () =>
+    set(R(roomPath("game")), { no:g.no, phase:"lobby", notice:"방장이 이번 판을 취소했어요." }))));
+  $("stage").replaceChildren(...out);
+
+  // 채팅 입력 가능 여부
+  const myTurn = p === "turn" && speaker() === S.uid;
+  const sent = myTurn && Object.values(S.chat).some(m => m.turnKey === `${g.no}_${g.turn}` && m.uid === S.uid);
+  const canChat = (p === "turn" && myTurn && !sent) || ["lobby","vote","result","ended"].includes(p);
+  $("chatInput").disabled = $("chatSend").disabled = !canChat;
+  $("chatInput").placeholder = myTurn ? "내 설명을 입력하세요" : p === "turn" ? "내 차례를 기다려 주세요"
+    : p === "guess" ? "정답 추측 중에는 채팅할 수 없어요" : "메시지 입력";
+}
+
+function renderChat(){
+  const log = $("chatLog");
+  const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+  const list = Object.entries(S.chat).sort(([a], [b]) => a < b ? -1 : 1).slice(-100);
+  log.replaceChildren(...list.map(([, m]) => el("div", {className:"msg" + (m.turnKey ? " turn" : "")},
+    nameEl(m.name, m.title, "", "b"), m.text)));
+  if(atBottom) log.scrollTop = log.scrollHeight;
+}
+
+/* ---------- 입력 ---------- */
+$("createPublic").onclick = run(() => createRoom(false));
+$("createPrivate").onclick = run(() => createRoom(true));
+$("codeForm").onsubmit = run(async e => { e.preventDefault(); await joinRoom($("codeInput").value); });
+$("findBtn").onclick = () => { $("roomList").classList.toggle("hidden"); renderRoomList(); };
+$("leaveBtn").onclick = run(() => inGame() ? twice("leave", leaveRoom) : leaveRoom());
+$("copyBtn").onclick = async () => {
+  try { await navigator.clipboard.writeText(S.code); toast("코드를 복사했어요"); }
+  catch { toast("방 코드를 길게 눌러 직접 복사해 주세요"); }
+};
+$("loginBtn").onclick = run(toggleLogin);
+$("itemBtn").onclick = () => { $("itemInput").value = ""; $("itemModal").classList.remove("hidden"); $("itemInput").focus(); };
+$("itemClose").onclick = () => $("itemModal").classList.add("hidden");
+$("itemForm").onsubmit = run(async e => {
+  e.preventDefault();
+  const code = $("itemInput").value.trim();
+  const title = Object.hasOwn(SPECIAL_CODES, code) ? SPECIAL_CODES[code] : "";
+  if(!title) return toast("맞는 숫자가 아니에요");
+  if(S.title === title) return toast("이미 가지고 있는 칭호예요");
+  await set(R(`users/${S.uid}/title`), title);
+  $("itemModal").classList.add("hidden");
+  toast(`"${title}" 칭호를 얻었어요!`);
+});
+
+$("chatForm").onsubmit = run(async e => {
+  e.preventDefault();
+  const text = $("chatInput").value.trim();
+  if(!text || !S.code || !S.players[S.uid] || $("chatInput").disabled) return;
+  const msg = { uid:S.uid, name:S.players[S.uid].name, title:S.players[S.uid].title || "", text };
+  // 게임 중에는 제시어를 그대로 말할 수 없음
+  const word = inGame() && S.secret?.no === S.game.no ? S.secret.word : "";
+  if(word && normalize(text).includes(normalize(word))) return toast("제시어를 직접 말하면 안 돼요!");
+  if(phase() === "turn"){
+    if(speaker() !== S.uid) return;
+    msg.turnKey = `${S.game.no}_${S.game.turn}`;
+  }
+  $("chatInput").value = "";
+  await set(push(R(roomPath("chat"))), msg);
+});
+
+$("guessForm").onsubmit = run(async e => {
+  e.preventDefault();
+  const text = $("guessInput").value.trim();
+  if(!text || phase() !== "guess") return;
+  $("guessInput").value = "";
+  await set(R(roomPath(`guess/${S.uid}`)), { no:S.game.no, text });
+});
+
+boot().catch(e => {
+  console.error(e);
+  $("loading").classList.remove("hidden");
+  $("loading").textContent = "연결에 실패했어요. Firebase 설정(익명 로그인, 데이터베이스 규칙)을 확인해 주세요. " + (e.code || e.message);
+});
+</script>
+</body>
+</html>
