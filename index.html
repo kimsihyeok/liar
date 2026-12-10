@@ -42,6 +42,9 @@
   .title{color:#ffd700;font-size:11px;font-weight:600}
   .msg .who{margin-right:6px}
   .msg .who b{margin-right:0}
+  .rainbow,.msg b.rainbow{background:linear-gradient(90deg,#ff5f6d,#ffc371,#f5e92a,#4ade80,#38bdf8,#a78bfa);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
+  #nick.rainbow{background:#2a2640;-webkit-background-clip:border-box;background-clip:border-box;-webkit-text-fill-color:currentColor;animation:rbc 3s linear infinite}
+  @keyframes rbc{0%{color:#ff5f6d}20%{color:#ffc371}40%{color:#f5e92a}60%{color:#4ade80}80%{color:#38bdf8}100%{color:#a78bfa}}
   #itemModal{position:fixed;inset:0;background:#000b;display:flex;justify-content:center;align-items:flex-start;padding:60px 16px;z-index:8}
   #itemModal .card{width:100%;max-width:360px}
 </style>
@@ -59,6 +62,7 @@
       </div>
       <input id="nick" maxlength="10" placeholder="닉네임 (최대 10자)">
       <div id="myTitle" class="title hidden" style="margin-top:6px"></div>
+      <div id="titlePick" class="row hidden" style="margin-top:6px"><label for="titleSel" class="sub">칭호 변경</label><select id="titleSel"></select></div>
       <div class="row" style="margin-top:10px"><span id="loginInfo" class="sub grow"></span><button id="loginBtn"></button></div>
       <button id="itemBtn" style="margin-top:10px">🎁 특별 아이템 얻기</button>
     </div>
@@ -147,7 +151,9 @@ const MIN_PLAYERS = 3, MAX_PLAYERS = 10;
 const POINT_PER_SCORE = 1;   // 게임 점수 1점 = 포인트 1
 
 // 특별 아이템: 숫자 → 칭호
-const SPECIAL_CODES = { "1882":"스퍼스" };
+const SPECIAL_CODES = { "1882":"스퍼스", "20250108":"1학년8반", "20260208":"2학년8반" };
+const TITLE_STYLE = { "1학년8반":"rainbow", "2학년8반":"rainbow" };      // 나머지 칭호는 금색
+const titleClass = t => t ? (TITLE_STYLE[t] || "gold") : "";
 
 // 주제와 단어는 자유롭게 추가/수정하세요
 const TOPICS = {
@@ -186,7 +192,7 @@ function el(tag, props = {}, ...kids){
 // 이름 표시: 칭호가 있으면 금색 이름 + 아래에 작은 칭호
 function nameEl(name, title, extra = "", tag = "span"){
   return el("span", {className:"who"},
-    el(tag, {className:title ? "gold" : "", textContent:name + extra}),
+    el(tag, {className:titleClass(title), textContent:name + extra}),
     title ? el("span", {className:"title", textContent:title}) : null);
 }
 const rand = n => { const a = new Uint32Array(1); crypto.getRandomValues(a); return a[0] % n; };
@@ -228,7 +234,8 @@ async function boot(){
   onValue(R(".info/connected"), s => { S.connected = !!s.val(); if(S.connected && S.code) goOnline(); });
   onValue(R(`users/${S.uid}/points`), s => { S.points = s.val() || 0; $("points").textContent = S.points; }, fail);
   onValue(R("publicRooms"), s => { S.publicRooms = s.val() || {}; renderRoomList(); }, fail);
-  onValue(R(`users/${S.uid}/title`), s => { S.title = s.val() || ""; renderTitle(); }, fail);
+  onValue(R(`users/${S.uid}/title`), s => { S.title = s.val() || ""; S.titleLoaded = true; backfillTitle(); renderTitle(); }, fail);
+  onValue(R(`users/${S.uid}/titles`), s => { S.titles = Object.keys(s.val() || {}); S.titlesLoaded = true; backfillTitle(); renderTitle(); }, fail);
   $("loading").classList.add("hidden");
   $("home").classList.remove("hidden");
 
@@ -265,9 +272,19 @@ async function toggleLogin(){
 
 /* ---------- 홈 ---------- */
 function renderTitle(){
-  $("nick").classList.toggle("gold", !!S.title);
-  $("myTitle").textContent = S.title ? `보유 칭호: ${S.title}` : "";
+  $("nick").classList.remove("gold", "rainbow");
+  if(S.title) $("nick").classList.add(titleClass(S.title));
+  $("myTitle").textContent = S.title ? `사용 중인 칭호: ${S.title}` : "";
   $("myTitle").classList.toggle("hidden", !S.title);
+  const list = S.titles || [];
+  $("titlePick").classList.toggle("hidden", list.length < 2);
+  $("titleSel").replaceChildren(el("option", {value:"", textContent:"(칭호 없음)"}),
+    ...list.map(t => el("option", {value:t, textContent:t, selected:t === S.title})));
+}
+// 예전에 얻은 칭호(titles 목록이 생기기 전)를 목록에 넣어 줌
+function backfillTitle(){
+  if(!S.titleLoaded || !S.titlesLoaded || !S.title || (S.titles || []).includes(S.title)) return;
+  set(R(`users/${S.uid}/titles/${S.title}`), true).catch(fail);
 }
 function nickname(){
   const n = $("nick").value.trim();
@@ -709,6 +726,7 @@ $("copyBtn").onclick = async () => {
   catch { toast("방 코드를 길게 눌러 직접 복사해 주세요"); }
 };
 $("loginBtn").onclick = run(toggleLogin);
+$("titleSel").onchange = run(e => set(R(`users/${S.uid}/title`), e.target.value || null));
 $("itemBtn").onclick = () => { $("itemInput").value = ""; $("itemModal").classList.remove("hidden"); $("itemInput").focus(); };
 $("itemClose").onclick = () => $("itemModal").classList.add("hidden");
 $("itemForm").onsubmit = run(async e => {
@@ -716,8 +734,8 @@ $("itemForm").onsubmit = run(async e => {
   const code = $("itemInput").value.trim();
   const title = Object.hasOwn(SPECIAL_CODES, code) ? SPECIAL_CODES[code] : "";
   if(!title) return toast("맞는 숫자가 아니에요");
-  if(S.title === title) return toast("이미 가지고 있는 칭호예요");
-  await set(R(`users/${S.uid}/title`), title);
+  if((S.titles || []).includes(title)) return toast("이미 가지고 있는 칭호예요");
+  await update(ref(db), { [`users/${S.uid}/titles/${title}`]:true, [`users/${S.uid}/title`]:title });
   $("itemModal").classList.add("hidden");
   toast(`"${title}" 칭호를 얻었어요!`);
 });
