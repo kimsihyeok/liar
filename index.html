@@ -156,7 +156,7 @@ const TITLE_STYLE = { "1학년8반":"rainbow", "2학년8반":"rainbow" };      /
 const titleClass = t => t ? (TITLE_STYLE[t] || "gold") : "";
 
 // 검열 단어: 채팅과 닉네임에서 *로 가려집니다. 아래 [ ] 안에 "단어1", "단어2" 처럼 쉼표로 구분해 넣으세요.
-const BANNED_WORDS = [];
+const BANNED_WORDS = ["운지", "노무현", "윤석열", "이재명", "찢재명", "찟재명", "523", "운ㅈ", "박정희", "전두환", "노태우", "부엉이바위", "노알아", "찢칠라", "문재인", "문재앙"];
 const BANNED_RE = BANNED_WORDS.filter(w => w.trim()).map(w =>
   new RegExp([...w.replace(/\s+/g, "")].map(c => c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s*"), "gi"));   // 글자 사이에 띄어쓰기를 넣어도 잡음
 const censor = text => BANNED_RE.reduce((t, re) => t.replace(re, m => "*".repeat(m.length)), String(text));
