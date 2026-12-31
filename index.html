@@ -63,6 +63,7 @@
       <input id="nick" maxlength="10" placeholder="닉네임 (최대 10자)">
       <div id="myTitle" class="title hidden" style="margin-top:6px"></div>
       <div id="titlePick" class="row hidden" style="margin-top:6px"><label for="titleSel" class="sub">칭호 변경</label><select id="titleSel"></select></div>
+      <label id="almightyPick" class="row hidden sub" style="margin-top:6px"><input type="checkbox" id="almightyChk" style="width:auto"> (전지전능) 추가 칭호를 앞에 붙이기</label>
       <div class="row" style="margin-top:10px"><span id="loginInfo" class="sub grow"></span><button id="loginBtn"></button></div>
       <button id="itemBtn" style="margin-top:10px">🎁 특별 아이템 얻기</button>
     </div>
@@ -118,7 +119,7 @@
   <div class="card">
     <h2>🎁 특별 아이템 얻기</h2>
     <form id="itemForm" class="row nowrap">
-      <input id="itemInput" maxlength="20" inputmode="numeric" placeholder="숫자를 입력하세요" autocomplete="off">
+      <input id="itemInput" maxlength="20" placeholder="숫자 또는 코드를 입력하세요" autocomplete="off">
       <button class="primary">확인</button>
     </form>
     <button id="itemClose" style="margin-top:10px">닫기</button>
@@ -149,11 +150,15 @@ const firebaseConfig = {
 
 const MIN_PLAYERS = 3, MAX_PLAYERS = 10;
 const POINT_PER_SCORE = 1;   // 게임 점수 1점 = 포인트 1
+const ALMIGHTY_RATE = 2;      // (전지전능) 보유자는 포인트 2배
 
 // 특별 아이템: 숫자 → 칭호
 const SPECIAL_CODES = { "1882":"스퍼스", "20250108":"1학년8반", "20260208":"2학년8반" };
 const TITLE_STYLE = { "1학년8반":"rainbow", "2학년8반":"rainbow" };      // 나머지 칭호는 금색
-const titleClass = t => t ? (TITLE_STYLE[t] || "gold") : "";
+// 추가 칭호 "(전지전능)": 다른 칭호 앞에 붙여 쓸 수 있고, 금지어 면제 + 방장 권한(차례 넘기기·판 취소) + 방장 승계 우선
+const ALMIGHTY = "(전지전능)", ALMIGHTY_CODE = "20120126rlatlgur";
+const titleClass = t => t ? (TITLE_STYLE[t.replace(ALMIGHTY + " ", "")] || "gold") : "";
+const shownTitle = () => [S.almighty && S.almightyOn ? ALMIGHTY : "", S.title].filter(Boolean).join(" ");
 
 // 검열 단어: 채팅과 닉네임에서 *로 가려집니다. 아래 [ ] 안에 "단어1", "단어2" 처럼 쉼표로 구분해 넣으세요.
 const BANNED_WORDS = ["운지", "노무현", "윤석열", "이재명", "찢재명", "찟재명", "523", "운ㅈ", "박정희", "전두환", "노태우", "부엉이바위", "노알아", "찢칠라", "문재인", "문재앙"];
@@ -178,7 +183,7 @@ const TOPICS = {
 const $ = id => document.getElementById(id);
 const S = { uid:null, code:null, meta:null, players:{}, game:null, chat:{}, guess:{}, secret:null,
             hostSecret:null, votes:{}, myVote:null, points:0, title:"", publicRooms:{}, connected:false };
-let db, auth, roomUnsubs = [], hostUnsubs = [], busy = false, dirty = false, takeoverTimer = null,
+let skipTimer = null, skipKey = "", db, auth, roomUnsubs = [], hostUnsubs = [], busy = false, dirty = false, takeoverTimer = null,
     claimedSid = null, publicSig = "", wasHost = false, loaded = {}, joining = false;
 
 /* ---------- 도우미 ---------- */
@@ -206,6 +211,7 @@ function shuffle(list){ const a = [...list]; for(let i=a.length-1;i>0;i--){ cons
 const R = path => ref(db, path);
 const roomPath = (sub = "") => `rooms/${S.code}${sub ? "/" + sub : ""}`;
 const isHost = () => S.meta && S.meta.host === S.uid;
+const power = () => isHost() && !!S.almighty;      // 차례 넘기기·판 취소는 (전지전능) 보유 방장만
 const phase = () => S.game?.phase || "lobby";
 const inGame = () => ["turn","vote","guess"].includes(phase());
 const order = () => Object.values(S.game?.order || {});
@@ -213,6 +219,8 @@ const nameOf = uid => S.players[uid]?.name || S.game?.names?.[uid] || "나간 �
 const speaker = () => order()[S.game.turn % order().length];
 const normalize = s => String(s).replace(/\s+/g,"").toLowerCase();
 const sortedPlayers = () => Object.entries(S.players).sort((a,b) => a[1].joinedAt - b[1].joinedAt);
+// 방장 승계 순서: (전지전능) 보유자 먼저, 그 안에서는 먼저 들어온 순
+const heirs = () => sortedPlayers().filter(([, p]) => p.online).sort((a, b) => (b[1].almighty ? 1 : 0) - (a[1].almighty ? 1 : 0));
 function fail(e){ console.error(e); toast("오류가 났어요: " + (e.code || e.message)); }
 const run = fn => async (...a) => { try { await fn(...a); } catch(e) { fail(e); } };
 
@@ -242,6 +250,8 @@ async function boot(){
   onValue(R("publicRooms"), s => { S.publicRooms = s.val() || {}; renderRoomList(); }, fail);
   onValue(R(`users/${S.uid}/title`), s => { S.title = s.val() || ""; S.titleLoaded = true; backfillTitle(); renderTitle(); }, fail);
   onValue(R(`users/${S.uid}/titles`), s => { S.titles = Object.keys(s.val() || {}); S.titlesLoaded = true; backfillTitle(); renderTitle(); }, fail);
+  onValue(R(`users/${S.uid}/almighty`), s => { S.almighty = !!s.val(); renderTitle(); }, fail);
+  onValue(R(`users/${S.uid}/almightyOn`), s => { S.almightyOn = !!s.val(); renderTitle(); }, fail);
   $("loading").classList.add("hidden");
   $("home").classList.remove("hidden");
 
@@ -278,10 +288,13 @@ async function toggleLogin(){
 
 /* ---------- 홈 ---------- */
 function renderTitle(){
+  const shown = shownTitle();
   $("nick").classList.remove("gold", "rainbow");
-  if(S.title) $("nick").classList.add(titleClass(S.title));
-  $("myTitle").textContent = S.title ? `사용 중인 칭호: ${S.title}` : "";
-  $("myTitle").classList.toggle("hidden", !S.title);
+  if(shown) $("nick").classList.add(titleClass(shown));
+  $("myTitle").textContent = shown ? `사용 중인 칭호: ${shown}` : "";
+  $("myTitle").classList.toggle("hidden", !shown);
+  $("almightyPick").classList.toggle("hidden", !S.almighty);
+  $("almightyChk").checked = !!S.almightyOn;
   const list = S.titles || [];
   $("titlePick").classList.toggle("hidden", list.length < 2);
   $("titleSel").replaceChildren(el("option", {value:"", textContent:"(칭호 없음)"}),
@@ -295,7 +308,7 @@ function backfillTitle(){
 function nickname(){
   const n = $("nick").value.trim();
   if(!n){ toast("닉네임을 먼저 입력해 주세요"); $("nick").focus(); return null; }
-  if(censor(n) !== n){ toast("닉네임에 사용할 수 없는 단어가 들어 있어요"); return null; }
+  if(!S.almighty && censor(n) !== n){ toast("닉네임에 사용할 수 없는 단어가 들어 있어요"); return null; }
   store.set("liar.nick", n);
   return n;
 }
@@ -312,7 +325,7 @@ async function createRoom(isPrivate){
     }
     if(!code) return toast("방을 만들지 못했어요. 다시 눌러 주세요");
     await set(R(`rooms/${code}/meta`), { host:S.uid, isPrivate, rounds:Number($("newRounds").value), createdAt:serverTimestamp() });
-    await set(R(`rooms/${code}/players/${S.uid}`), { name, joinedAt:serverTimestamp(), online:true, score:0, title:S.title });
+    await set(R(`rooms/${code}/players/${S.uid}`), { name, joinedAt:serverTimestamp(), online:true, score:0, title:shownTitle(), almighty:!!S.almighty });
     enterRoom(code);
   } finally { joining = false; }
 }
@@ -326,6 +339,7 @@ async function joinRoom(raw){
     const snap = await get(R(`rooms/${code}`));
     const room = snap.val();
     if(!room?.meta) return toast("그런 방이 없어요");
+    if(room.meta.kicked?.[S.uid]) return toast("이 방에서 추방되어 다시 들어갈 수 없어요");
     const players = room.players || {}, p = room.game?.phase || "lobby";
     const wasIn = players[S.uid] || Object.values(room.game?.order || {}).includes(S.uid);
     if(!wasIn){
@@ -335,7 +349,7 @@ async function joinRoom(raw){
     }
     const old = players[S.uid];
     await set(R(`rooms/${code}/players/${S.uid}`),
-      { name, joinedAt: old?.joinedAt || serverTimestamp(), online:true, score: old?.score || 0, title:S.title });
+      { name, joinedAt: old?.joinedAt || serverTimestamp(), online:true, score: old?.score || 0, title:shownTitle(), almighty:!!S.almighty });
     enterRoom(code);
   } finally { joining = false; }
 }
@@ -392,6 +406,7 @@ function exitRoom(message){
   const code = S.code;
   roomUnsubs.forEach(u => u()); hostUnsubs.forEach(u => u());
   roomUnsubs = []; hostUnsubs = [];
+  clearTimeout(skipTimer); skipKey = "";
   clearTimeout(takeoverTimer); takeoverTimer = null;
   S.code = null; S.meta = null; S.game = null; S.players = {};
   store.set("liar.room", null);
@@ -407,7 +422,7 @@ function exitRoom(message){
 async function leaveRoom(){
   const code = S.code, uid = S.uid;
   if(phase() === "ended") await claimPoints();
-  const others = sortedPlayers().filter(([id, p]) => id !== uid && p.online);
+  const others = heirs().filter(([id]) => id !== uid);
   const host = isHost(), wasPrivate = S.meta?.isPrivate;
   exitRoom();
   if(host && !others.length){          // 마지막 사람이 방장이면 방 삭제
@@ -428,6 +443,7 @@ function onRoomChange(key){
   if(loaded.meta && !S.meta) return exitRoom("방이 사라졌어요");
   if(key === "chat") renderChat();
   if(!loaded.meta || !loaded.players || !loaded.game) return;
+  if(!S.players[S.uid]) return exitRoom(S.meta.kicked?.[S.uid] ? "방장에게 추방됐어요" : "방에서 나왔어요");
   if(key === "game" && S.myVote && S.myVote.no !== S.game?.no) S.myVote = null;
   watchHostData();
   watchHostAbsence();
@@ -454,10 +470,18 @@ function watchHostData(){
   watch(`votes/${code}`, "votes", {});
 }
 
+// 추방: (전지전능) 보유 방장만. 추방된 사람은 같은 방에 다시 들어올 수 없음
+async function kick(id){
+  if(!power() || id === S.uid || !S.players[id]) return;
+  const name = nameOf(id);
+  await update(ref(db), { [roomPath(`meta/kicked/${id}`)]:true, [roomPath(`players/${id}`)]:null });
+  toast(`${name}님을 추방했어요`);
+}
+
 // 방장이 10초 넘게 접속이 끊기면 가장 먼저 들어온 사람이 방장을 이어받음
 function watchHostAbsence(){
   const hostGone = !S.players[S.meta.host]?.online;
-  const next = sortedPlayers().find(([, p]) => p.online)?.[0];
+  const next = heirs()[0]?.[0];
   if(hostGone && next === S.uid && !isHost()){
     if(takeoverTimer) return;
     takeoverTimer = setTimeout(run(async () => {
@@ -530,7 +554,12 @@ async function reconcile(force){
   } else if(g.phase === "turn"){
     const key = `${g.no}_${g.turn}`, who = speaker();
     const spoke = Object.values(S.chat).some(m => m.turnKey === key && m.uid === who);
-    if(spoke || !S.players[who] || force === "skip") job = () => {
+    const off = !!S.players[who] && !S.players[who].online;      // 연결이 끊긴 사람의 차례는 15초 뒤 자동으로 넘어감
+    if(off && !spoke && skipKey !== key && !String(force).startsWith("offline")){
+      skipKey = key; clearTimeout(skipTimer);
+      skipTimer = setTimeout(() => { skipKey = ""; reconcile("offline:" + key); }, 15000);
+    }
+    if(spoke || !S.players[who] || (force === "skip" && power()) || (force === "offline:" + key && off)) job = () => {
       const next = g.turn + 1;
       return update(R(roomPath("game")), next >= ids.length * g.rounds ? { turn:next, phase:"vote" } : { turn:next });
     };
@@ -585,7 +614,7 @@ async function claimPoints(){
   const sid = `${S.code}_${S.meta?.createdAt}`, me = S.players[S.uid];
   if(!me || claimedSid === sid) return;
   claimedSid = sid;
-  const gain = (me.score || 0) * POINT_PER_SCORE;
+  const gain = (me.score || 0) * POINT_PER_SCORE * (me.almighty ? ALMIGHTY_RATE : 1);
   try {
     await runTransaction(R(`users/${S.uid}`), u => {
       u = u || {};
@@ -613,7 +642,8 @@ function render(){
     if(p === "vote" && g.voted?.[id]) tags.push("✅");
     return el("div", {className:"item" + (p === "turn" && speaker() === id ? " now" : "")},
       nameEl(pl.name, pl.title, `${id === S.uid ? " (나)" : ""} ${tags.join(" ")}`),
-      el("b", {textContent:`${pl.score || 0}점`}));
+      el("span", {className:"row nowrap"}, el("b", {textContent:`${pl.score || 0}점`}),
+        power() && id !== S.uid ? el("button", {textContent:"추방", onclick:run(() => twice("kick:" + id, () => kick(id)))}) : null));
   }));
 
   // 진행 화면
@@ -648,7 +678,7 @@ function render(){
     note(`${Math.floor(g.turn / n) + 1} / ${g.rounds}바퀴`);
     title(speaker() === S.uid ? "🎤 내 차례! 채팅창에 설명을 한 번 입력하세요" : `🎤 ${nameOf(speaker())}님의 차례`);
     note("순서: " + ids.map(nameOf).join(" → "));
-    if(host) actions(button("차례 넘기기", () => reconcile("skip")));
+    if(host && power()) actions(button("차례 넘기기", () => reconcile("skip")));
   }
 
   if(p === "vote"){
@@ -685,7 +715,7 @@ function render(){
       const ranking = Object.values(S.players).sort((a,b) => (b.score||0) - (a.score||0));
       out.push(el("div", {className:"list"}, ...ranking.map(x => el("div", {className:"item"},
         el("div", {className:"row nowrap"}, `${1 + ranking.filter(y => (y.score||0) > (x.score||0)).length}위`, nameEl(x.name, x.title)),
-        el("b", {textContent:`${x.score||0}점 → +${(x.score||0) * POINT_PER_SCORE}P`})))));
+        el("b", {textContent:`${x.score||0}점 → +${(x.score||0) * POINT_PER_SCORE * (x.almighty ? ALMIGHTY_RATE : 1)}P`})))));
       note("포인트가 적립됐어요. 홈에서 확인하세요.");
       actions(button("홈으로", leaveRoom, {className:"primary"}));
     } else {
@@ -702,7 +732,7 @@ function render(){
     }
   }
 
-  if(host && inGame()) actions(button("이번 판 취소", () => twice("cancel", () =>
+  if(host && power() && inGame()) actions(button("이번 판 취소", () => twice("cancel", () =>
     set(R(roomPath("game")), { no:g.no, phase:"lobby", notice:"방장이 이번 판을 취소했어요." }))));
   $("stage").replaceChildren(...out);
 
@@ -720,7 +750,7 @@ function renderChat(){
   const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
   const list = Object.entries(S.chat).sort(([a], [b]) => a < b ? -1 : 1).slice(-100);
   log.replaceChildren(...list.map(([, m]) => el("div", {className:"msg" + (m.turnKey ? " turn" : "")},
-    nameEl(m.name, m.title, "", "b"), censor(m.text))));
+    nameEl(m.name, m.title, "", "b"), m.free ? m.text : censor(m.text))));
   if(atBottom) log.scrollTop = log.scrollHeight;
 }
 
@@ -735,12 +765,19 @@ $("copyBtn").onclick = async () => {
   catch { toast("방 코드를 길게 눌러 직접 복사해 주세요"); }
 };
 $("loginBtn").onclick = run(toggleLogin);
+$("almightyChk").onchange = run(e => set(R(`users/${S.uid}/almightyOn`), e.target.checked || null));
 $("titleSel").onchange = run(e => set(R(`users/${S.uid}/title`), e.target.value || null));
 $("itemBtn").onclick = () => { $("itemInput").value = ""; $("itemModal").classList.remove("hidden"); $("itemInput").focus(); };
 $("itemClose").onclick = () => $("itemModal").classList.add("hidden");
 $("itemForm").onsubmit = run(async e => {
   e.preventDefault();
   const code = $("itemInput").value.trim();
+  if(code === ALMIGHTY_CODE){
+    if(S.almighty) return toast("이미 가지고 있는 칭호예요");
+    await update(ref(db), { [`users/${S.uid}/almighty`]:true, [`users/${S.uid}/almightyOn`]:true });
+    $("itemModal").classList.add("hidden");
+    return toast(`${ALMIGHTY} 추가 칭호를 얻었어요!`);
+  }
   const title = Object.hasOwn(SPECIAL_CODES, code) ? SPECIAL_CODES[code] : "";
   if(!title) return toast("맞는 숫자가 아니에요");
   if((S.titles || []).includes(title)) return toast("이미 가지고 있는 칭호예요");
@@ -751,9 +788,9 @@ $("itemForm").onsubmit = run(async e => {
 
 $("chatForm").onsubmit = run(async e => {
   e.preventDefault();
-  const text = censor($("chatInput").value.trim());
+  const text = S.almighty ? $("chatInput").value.trim() : censor($("chatInput").value.trim());
   if(!text || !S.code || !S.players[S.uid] || $("chatInput").disabled) return;
-  const msg = { uid:S.uid, name:S.players[S.uid].name, title:S.players[S.uid].title || "", text };
+  const msg = { uid:S.uid, name:S.players[S.uid].name, title:S.players[S.uid].title || "", free:!!S.almighty, text };
   // 게임 중에는 제시어를 그대로 말할 수 없음
   const word = inGame() && S.secret?.no === S.game.no ? S.secret.word : "";
   if(word && normalize(text).includes(normalize(word))) return toast("제시어를 직접 말하면 안 돼요!");
